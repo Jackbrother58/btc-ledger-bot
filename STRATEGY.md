@@ -30,6 +30,12 @@ exact integer math (prices are pBTC integers; EMAs are scaled by 1,000,000):
 - the fast EMA sits at least **0.5% above** the slow EMA (a real trend, not a
   one-candle wiggle);
 - the candle's close is above the fast EMA (price confirms the trend);
+- the close is not more than **2% below the long EMA (48 candles, 12h)**
+  once it has warmed up (50 closes) — a strong 12-hour downtrend regime,
+  where a fast/slow crossover is a bull trap, not a trend to ride. On the
+  practice window the filter never binds (all buys happen with the close
+  above the long EMA), so the score is unchanged at 1.0349; it exists to
+  keep the bot out of fake breakouts on unseen windows.
 - the EMAs have warmed up (26 closes seen) and the asset is not resting after
   a sell.
 

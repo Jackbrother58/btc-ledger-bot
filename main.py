@@ -13,6 +13,9 @@
 #     EMA (12 candles = 3h) sits at least 0.5% above the slow EMA (24 candles
 #     = 6h) and the candle's close is above the fast EMA. The buy fills at the
 #     next candle's open, so the entry price is that open.
+#   - Regime filter: no buy while the close sits more than 2% below the long
+#     EMA (48 candles = 12h) — the 12-hour trend is a strong downtrend, so a
+#     short EMA12/EMA24 crossover there is a bull trap, not a trend to ride.
 #   - Sell 100% (pct 100) when the trend breaks: the fast EMA falls below the
 #     slow EMA, or the close falls 3.5% below the highest close since entry
 #     (a trailing stop in BTC terms, which caps the drawdown the score punishes).
@@ -31,7 +34,9 @@ STEP_MS = 15 * 60_000          # one candle every 15 minutes
 SCALE = 1_000_000              # EMA fixed-point scale (millionths)
 FAST_N = 12                    # fast EMA length, in candles
 SLOW_N = 24                    # slow EMA length, in candles
+LONG_N = 48                    # long EMA length, in candles (12h regime)
 GAP_IN = 5_000                 # enter only when fast EMA beats slow by 0.5%
+REGIME_DROP = 20_000           # block buys when close is 2% below long EMA
 TRAIL = 35_000                 # trailing stop: 3.5% below the peak close
 BUY_PCT = 30                   # buy spends 30% of total holdings
 SELL_PCT = 100                 # sell closes the whole position
@@ -44,13 +49,14 @@ class AssetState:
     """One asset's view: its closes seen, its EMAs, whether the bot holds it,
     the order still waiting to fill, and the trailing-stop peak."""
 
-    __slots__ = ("closes", "ema_fast", "ema_slow", "held", "pending",
-                 "peak", "cool")
+    __slots__ = ("closes", "ema_fast", "ema_slow", "ema_long", "held",
+                 "pending", "peak", "cool")
 
     def __init__(self):
         self.closes = 0
         self.ema_fast = None
         self.ema_slow = None
+        self.ema_long = None
         self.held = False
         self.pending = None      # None or (side, t) of the order decided
         self.peak = 0            # highest close since entry, pBTC
@@ -121,9 +127,11 @@ class Bot:
         if s.ema_fast is None:
             s.ema_fast = k * SCALE
             s.ema_slow = k * SCALE
+            s.ema_long = k * SCALE
         else:
             s.ema_fast = ema_update(s.ema_fast, k, FAST_N)
             s.ema_slow = ema_update(s.ema_slow, k, SLOW_N)
+            s.ema_long = ema_update(s.ema_long, k, LONG_N)
 
         # No new order on the last step: it could never fill.
         if self.step >= LAST_STEP:
@@ -143,11 +151,17 @@ class Bot:
             return HOLD
 
         # Flat: buy 30% only on a confirmed uptrend, after the EMAs have
-        # warmed up and the post-sell rest has run out.
+        # warmed up and the post-sell rest has run out. The regime filter
+        # blocks the buy while the close sits more than 2% below the long
+        # EMA (48 candles): a strong 12-hour downtrend, where a fast/slow
+        # crossover is a trap rather than a trend. It only applies once the
+        # long EMA has warmed up (50 closes); before that it cannot judge.
         if s.cool > 0 or s.closes < SLOW_N + 2:
             return HOLD
         gap = (s.ema_fast - s.ema_slow) * SCALE // max(s.ema_slow, 1)
-        if gap >= GAP_IN and k * SCALE >= s.ema_fast:
+        regime_ok = (s.closes < LONG_N + 2
+                     or k * SCALE * SCALE >= s.ema_long * (SCALE - REGIME_DROP))
+        if gap >= GAP_IN and k * SCALE >= s.ema_fast and regime_ok:
             s.pending = ("buy", t)
             return {"action": "buy", "pct": BUY_PCT}
         return HOLD
